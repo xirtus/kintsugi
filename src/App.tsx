@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Box,
   Compass,
   Database,
@@ -347,8 +348,9 @@ export const App: React.FC = () => {
   const [discoveredPeers, setDiscoveredPeers] = useState<string[]>([]);
   const [wireOpen, setWireOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; tone: 'default' | 'warning' } | null>(null);
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastUncertainMutationAt = useRef<number>(0);
 
   const activeTab = useMemo(
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
@@ -383,15 +385,24 @@ export const App: React.FC = () => {
     };
   }, [client]);
 
-  const notify = useCallback((msg: string) => {
-    setToast(msg);
+  const notify = useCallback((msg: string, tone: 'default' | 'warning' = 'default') => {
+    setToast({ msg, tone });
     if (toastTimer.current) clearTimeout(toastTimer.current);
-    toastTimer.current = setTimeout(() => setToast(null), 3200);
+    toastTimer.current = setTimeout(() => setToast(null), tone === 'warning' ? 5200 : 3200);
   }, []);
 
   const metrics = client.getMetrics();
   const wireLog = client.getWireLog();
   const blobs = client.listSwarmBlobs();
+
+  // Gentle amber warning toast whenever a mutation enters Uncertain (post-send timeout)
+  useEffect(() => {
+    const { state, label, updatedAt } = metrics.lastMutation;
+    if (state === 'Uncertain' && updatedAt !== lastUncertainMutationAt.current) {
+      lastUncertainMutationAt.current = updatedAt;
+      notify(label, 'warning');
+    }
+  }, [metrics.lastMutation, notify]);
 
   // Live `/net/peers` auto-discovery when connected to a live `lugosid` gateway
   useEffect(() => {
@@ -1093,6 +1104,7 @@ export const App: React.FC = () => {
                 key={activeTab.id}
                 client={client}
                 initialHashUri={targetHashUri}
+                onNavigateUri={handleNavigateUri}
                 onNotify={notify}
               />
             )}
@@ -1126,7 +1138,12 @@ export const App: React.FC = () => {
         )}
 
         {/* Tactile Floating Pill Toast */}
-        {toast && <div className="toast-pill">{toast}</div>}
+        {toast && (
+          <div className={`toast-pill ${toast.tone === 'warning' ? 'toast-pill-warning' : ''}`}>
+            {toast.tone === 'warning' && <AlertTriangle size={14} style={{ flexShrink: 0 }} />}
+            <span>{toast.msg}</span>
+          </div>
+        )}
       </div>
     </>
   );

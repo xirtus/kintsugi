@@ -32,6 +32,17 @@ export interface WasmAppletExports extends WebAssembly.Exports {
   trigger_ping: (code: number) => void;
 }
 
+/** Check whether a byte buffer starts with the WebAssembly binary magic `\0asm`. */
+export function isWasmBytes(data: Uint8Array): boolean {
+  return (
+    data.byteLength >= 4 &&
+    data[0] === 0x00 &&
+    data[1] === 0x61 &&
+    data[2] === 0x73 &&
+    data[3] === 0x6d
+  );
+}
+
 /** Extract and validate a 64-char lowercase BLAKE3 hex digest from a `hash://blake3:` URI or bare hex. */
 export function parseHashDigestHex(hashUri: string): string {
   const trimmed = hashUri.trim();

@@ -36,6 +36,37 @@ export const DEFAULT_GATEWAY_URL = 'ws://127.0.0.1:7979/sxp';
 
 export type TransportMode = 'connecting' | 'gateway' | 'loopback';
 
+export type MutationState = 'Idle' | 'Pending' | 'Ready' | 'Unavailable' | 'Cancelled' | 'Uncertain';
+
+export interface MutationStatus {
+  state: MutationState;
+  label: string;
+  updatedAt: number;
+}
+
+export const UNCERTAIN_MUTATION_LABEL = 'Waiting receipt — peer may have applied mutation';
+
+export class SxpTimeoutError extends Error {
+  constructor(message = 'SXP gateway timeout') {
+    super(message);
+    this.name = 'SxpTimeoutError';
+  }
+}
+
+function isTimeoutError(err: unknown): boolean {
+  return err instanceof SxpTimeoutError || (err instanceof Error && /timeout/i.test(err.message));
+}
+
+function isExplicitRejection(status: Status): boolean {
+  return (
+    status === Status.PermissionDenied ||
+    status === Status.Revoked ||
+    status === Status.NotFound ||
+    status === Status.CapExpired ||
+    status === Status.PkuViolation
+  );
+}
+
 export interface WireLogEntry {
   id: number;
   direction: 'TX' | 'RX' | 'PUSH';
@@ -62,6 +93,7 @@ export interface ClientMetrics {
   compoundOpsSaved: number;
   cacheHits: number;
   compressionBytesSaved: number;
+  lastMutation: MutationStatus;
 }
 
 type StreamCallback = (data: Uint8Array) => void;
@@ -110,6 +142,11 @@ export class SxpClient {
       compoundOpsSaved: 0,
       cacheHits: 0,
       compressionBytesSaved: 0,
+      lastMutation: {
+        state: 'Idle',
+        label: 'Ready',
+        updatedAt: Date.now(),
+      },
     };
   }
 
@@ -122,8 +159,20 @@ export class SxpClient {
     for (const fn of this.stateListeners) fn();
   }
 
+  private setMutation(state: MutationState, label: string): void {
+    this.metrics.lastMutation = {
+      state,
+      label,
+      updatedAt: Date.now(),
+    };
+    this.emitState();
+  }
+
   getMetrics(): ClientMetrics {
-    return { ...this.metrics };
+    return {
+      ...this.metrics,
+      lastMutation: { ...this.metrics.lastMutation },
+    };
   }
 
   getWireLog(): WireLogEntry[] {
@@ -332,7 +381,7 @@ export class SxpClient {
       return new Promise<DecodedFrame>((resolve, reject) => {
         const timeout = setTimeout(() => {
           this.pending.delete(seq);
-          reject(new Error('SXP gateway timeout'));
+          reject(new SxpTimeoutError('SXP gateway timeout'));
         }, 5000);
         this.pending.set(seq, {
           sentAt,
@@ -519,12 +568,33 @@ export class SxpClient {
       .pushOp(Opcode.Clunk, fid, Status.Ok)
       .finish();
 
-    const resp = await this.sendFrame(reqBytes, seq, 3);
+    this.setMutation('Pending', `Writing /${cleanRel}`);
+
+    let resp: DecodedFrame;
+    try {
+      resp = await this.sendFrame(reqBytes, seq, 3);
+    } catch (err) {
+      if (isTimeoutError(err)) {
+        this.setMutation('Uncertain', UNCERTAIN_MUTATION_LABEL);
+      } else {
+        this.setMutation('Unavailable', err instanceof Error ? err.message : `Write failed (/${cleanRel})`);
+      }
+      throw err;
+    }
+
     const walkOp = resp.ops[0];
     const writeOp = resp.ops[1];
     const status = walkOp && walkOp.header.status !== Status.Ok
       ? walkOp.header.status
       : (writeOp?.header.status ?? Status.Internal);
+
+    if (status === Status.Ok) {
+      this.setMutation('Ready', `Wrote /${cleanRel}`);
+    } else if (isExplicitRejection(status)) {
+      this.setMutation('Unavailable', `${statusName(status)} (/${cleanRel})`);
+    } else {
+      this.setMutation('Unavailable', `Write failed: ${statusName(status)}`);
+    }
 
     return {
       status,
@@ -709,16 +779,35 @@ export class SxpClient {
       .pushOp(Opcode.Attach, 0, Status.Ok, tokenBytes)
       .finish();
 
-    const resp = await this.sendFrame(reqBytes, seq, 1);
+    this.setMutation('Pending', `Attaching CapToken (PKU D${cap.pkuDomain})`);
+
+    let resp: DecodedFrame;
+    try {
+      resp = await this.sendFrame(reqBytes, seq, 1);
+    } catch (err) {
+      if (isTimeoutError(err)) {
+        this.setMutation('Uncertain', UNCERTAIN_MUTATION_LABEL);
+      } else {
+        this.setMutation('Unavailable', err instanceof Error ? err.message : 'Attach failed');
+      }
+      throw err;
+    }
+
     const op = resp.ops[0];
     if (!op || op.header.status !== Status.Ok) {
-      return { status: op?.header.status ?? Status.Internal };
+      const status = op?.header.status ?? Status.Internal;
+      if (isExplicitRejection(status)) {
+        this.setMutation('Unavailable', `Attach ${statusName(status)}`);
+      } else {
+        this.setMutation('Unavailable', `Attach failed: ${statusName(status)}`);
+      }
+      return { status };
     }
 
     const pkuDomain = decodeAttachResponse(op.body) ?? cap.pkuDomain;
     this.simulator.setActiveCap(cap);
     this.metrics.pkuDomain = pkuDomain;
-    this.emitState();
+    this.setMutation('Ready', `Attached CapToken (PKU D${pkuDomain})`);
     return { status: Status.Ok, pkuDomain };
   }
 
@@ -801,16 +890,30 @@ export class SxpClient {
     data: Uint8Array,
     mime?: string,
   ): Promise<SwarmBlobMeta & { gatewayStatus?: Status }> {
+    this.setMutation('Pending', `Pinning ${name}`);
     const meta = this.simulator.pinBlob(name, data, mime);
     let gatewayStatus: Status | undefined;
     if (this.mode === 'gateway') {
       try {
         gatewayStatus = await this.uploadBlobViaHashPut(data);
-      } catch {
+        if (gatewayStatus === Status.Ok) {
+          this.setMutation('Ready', `Pinned ${name}`);
+        } else if (isExplicitRejection(gatewayStatus)) {
+          this.setMutation('Unavailable', `Pin ${statusName(gatewayStatus)} (${name})`);
+        } else {
+          this.setMutation('Unavailable', `Pin failed: ${statusName(gatewayStatus)}`);
+        }
+      } catch (err) {
         gatewayStatus = Status.Internal;
+        if (isTimeoutError(err)) {
+          this.setMutation('Uncertain', UNCERTAIN_MUTATION_LABEL);
+        } else {
+          this.setMutation('Unavailable', err instanceof Error ? err.message : `Pin failed (${name})`);
+        }
       }
+    } else {
+      this.setMutation('Ready', `Pinned ${name}`);
     }
-    this.emitState();
     return { ...meta, gatewayStatus };
   }
 

@@ -5,18 +5,24 @@ import {
   Copy,
   Download,
   FileText,
+  Play,
   Search,
   ShieldCheck,
+  X,
   XCircle,
 } from 'lucide-react';
 import { parseSxpUri } from '../sxp/cap';
 import { SxpClient } from '../sxp/client';
 import { SwarmBlobMeta } from '../sxp/simulator';
+import { NO_NODE, UiKind, UiStyle } from '../sxp/ui';
+import { isWasmBytes } from '../sxp/wasmRuntime';
 import { formatHexDump, Status, statusName, utf8Decode } from '../sxp/wire';
+import { WasmAppNode } from './SxpRichNodes';
 
 interface Props {
   client: SxpClient;
   initialHashUri?: string;
+  onNavigateUri?: (uri: string) => void;
   onNotify: (msg: string) => void;
 }
 
@@ -29,10 +35,12 @@ function formatBytes(n: number): string {
 export const SwarmBlobManager: React.FC<Props> = ({
   client,
   initialHashUri,
+  onNavigateUri,
   onNotify,
 }) => {
   const [blobs, setBlobs] = useState<SwarmBlobMeta[]>(() => client.listSwarmBlobs());
   const [dragging, setDragging] = useState(false);
+  const [sandboxWasm, setSandboxWasm] = useState<{ name: string; uri: string } | null>(null);
   const [fetchUri, setFetchUri] = useState(
     initialHashUri || (blobs[0] ? `hash://blake3:${blobs[0].digestHex}` : ''),
   );
@@ -62,7 +70,11 @@ export const SwarmBlobManager: React.FC<Props> = ({
   const handleFileUpload = async (file: File) => {
     const buf = await file.arrayBuffer();
     const bytes = new Uint8Array(buf);
-    const meta = await client.pinSwarmBlob(file.name, bytes, file.type || 'application/octet-stream');
+    const detectedMime =
+      isWasmBytes(bytes) || file.name.toLowerCase().endsWith('.wasm')
+        ? 'application/wasm'
+        : file.type || 'application/octet-stream';
+    const meta = await client.pinSwarmBlob(file.name, bytes, detectedMime);
     setBlobs(client.listSwarmBlobs());
     const uri = `hash://blake3:${meta.digestHex}`;
     setFetchUri(uri);
@@ -261,6 +273,60 @@ export const SwarmBlobManager: React.FC<Props> = ({
           </div>
         </div>
 
+        {/* Sandboxed WASM Applet Runner */}
+        {sandboxWasm && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <span style={{ fontSize: 15, fontWeight: 600, letterSpacing: '-0.015em' }}>
+                  WASM Sandbox
+                </span>
+                <span className="badge badge-violet" style={{ fontSize: 10.5 }}>
+                  Capability-Sandboxed
+                </span>
+              </div>
+              <button
+                type="button"
+                className="pill-btn pill-btn-sm"
+                onClick={() => setSandboxWasm(null)}
+              >
+                <X size={12} />
+                <span>Close Sandbox</span>
+              </button>
+            </div>
+            <WasmAppNode
+              key={sandboxWasm.uri}
+              node={{
+                index: 0,
+                kind: UiKind.WasmApp,
+                flags: UiStyle.BORDER,
+                parent: NO_NODE,
+                firstChild: NO_NODE,
+                nextSibling: NO_NODE,
+                labelOff: 0,
+                labelLen: sandboxWasm.name.length,
+                bindingOff: 0,
+                bindingLen: sandboxWasm.uri.length,
+                actionId: 1,
+                reserved: 0,
+                label: sandboxWasm.name,
+                binding: sandboxWasm.uri,
+              }}
+              client={client}
+              activeNode="local"
+              onNavigateUri={(uri) => {
+                if (onNavigateUri) {
+                  onNavigateUri(uri);
+                } else {
+                  setFetchUri(uri);
+                  void handleFetch(uri);
+                }
+              }}
+              onNotify={onNotify}
+            />
+          </div>
+        )}
+
         {/* Verified File Cards Grid */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
           <div style={{ fontSize: 15, fontWeight: 600, letterSpacing: '-0.015em' }}>
@@ -270,6 +336,8 @@ export const SwarmBlobManager: React.FC<Props> = ({
           <div className="blob-cards-grid">
             {blobs.map((b) => {
               const uri = `hash://blake3:${b.digestHex}`;
+              const isWasm =
+                b.mime === 'application/wasm' || b.name.toLowerCase().endsWith('.wasm');
               return (
                 <div key={b.digestHex} className="blob-card">
                   <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
@@ -280,7 +348,7 @@ export const SwarmBlobManager: React.FC<Props> = ({
                           height: 34,
                           borderRadius: 10,
                           background: 'var(--glass-pill)',
-                          color: 'var(--accent-amber)',
+                          color: isWasm ? 'var(--accent-violet)' : 'var(--accent-amber)',
                           display: 'inline-flex',
                           alignItems: 'center',
                           justifyContent: 'center',
@@ -290,17 +358,24 @@ export const SwarmBlobManager: React.FC<Props> = ({
                         <FileText size={16} />
                       </span>
                       <div style={{ minWidth: 0 }}>
-                        <div
-                          style={{
-                            fontWeight: 600,
-                            fontSize: 13.5,
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                            whiteSpace: 'nowrap',
-                          }}
-                          title={b.name}
-                        >
-                          {b.name}
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                          <div
+                            style={{
+                              fontWeight: 600,
+                              fontSize: 13.5,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                            }}
+                            title={b.name}
+                          >
+                            {b.name}
+                          </div>
+                          {isWasm && (
+                            <span className="badge badge-violet" style={{ fontSize: 10, flexShrink: 0 }}>
+                              WASM
+                            </span>
+                          )}
                         </div>
                         <div className="tabular" style={{ fontSize: 11.5, color: 'var(--text-tertiary)' }}>
                           {formatBytes(b.size)} · {b.chunks} chunk{b.chunks === 1 ? '' : 's'}
@@ -326,7 +401,7 @@ export const SwarmBlobManager: React.FC<Props> = ({
                     blake3:{b.digestHex.slice(0, 28)}…
                   </div>
 
-                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' }}>
                     <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                       {b.peers.map((p) => (
                         <span key={p} className="badge" style={{ fontSize: 10.5 }}>
@@ -335,7 +410,20 @@ export const SwarmBlobManager: React.FC<Props> = ({
                       ))}
                     </div>
 
-                    <div style={{ display: 'flex', gap: 6 }}>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {isWasm && (
+                        <button
+                          type="button"
+                          className="pill-btn pill-btn-sm"
+                          onClick={() => {
+                            setSandboxWasm({ name: b.name, uri });
+                            onNotify(`Launching "${b.name}" in WASM Sandbox`);
+                          }}
+                        >
+                          <Play size={11} />
+                          <span>Run in Sandbox</span>
+                        </button>
+                      )}
                       <button
                         type="button"
                         className="pill-btn pill-btn-sm pill-btn-primary"

@@ -1859,6 +1859,12 @@ textarea {
   animation: toastUp 0.25s var(--spring);
 }
 
+.toast-pill-warning {
+  background: var(--accent-amber-soft);
+  border-color: var(--accent-amber-border);
+  color: var(--accent-amber);
+}
+
 @keyframes toastUp {
   from {
     opacity: 0;

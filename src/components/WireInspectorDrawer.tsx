@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Radio, X } from 'lucide-react';
-import { ClientMetrics, WireLogEntry } from '../sxp/client';
+import { AlertTriangle, Radio, X } from 'lucide-react';
+import { ClientMetrics, MutationState, WireLogEntry } from '../sxp/client';
 import { formatHexDump } from '../sxp/wire';
 
 interface Props {
@@ -13,6 +13,23 @@ function formatSavedBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MiB`;
   if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
   return `${bytes} B`;
+}
+
+function mutationBadgeClass(state: MutationState): string {
+  switch (state) {
+    case 'Pending':
+      return 'badge-blue';
+    case 'Ready':
+      return 'badge-green';
+    case 'Unavailable':
+      return 'badge-rose';
+    case 'Uncertain':
+      return 'badge-amber';
+    case 'Cancelled':
+    case 'Idle':
+    default:
+      return '';
+  }
 }
 
 export const WireInspectorDrawer: React.FC<Props> = ({ entries, metrics, onClose }) => {
@@ -66,10 +83,36 @@ export const WireInspectorDrawer: React.FC<Props> = ({ entries, metrics, onClose
             <span className="badge badge-blue" style={{ fontSize: 10.5, fontWeight: 500 }}>
               LZ Saved: {formatSavedBytes(metrics.compressionBytesSaved)}
             </span>
+            <span
+              className={`badge ${mutationBadgeClass(metrics.lastMutation.state)}`}
+              style={{ fontSize: 10.5, fontWeight: 500 }}
+              title={metrics.lastMutation.label}
+            >
+              Mutation: {metrics.lastMutation.state}
+            </span>
             <span style={{ marginLeft: 'auto', color: 'var(--text-tertiary)', fontSize: 11 }}>
               TX {metrics.totalFramesTx} · RX {metrics.totalFramesRx}
             </span>
           </div>
+
+          {metrics.lastMutation.state === 'Uncertain' && (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: 8,
+                padding: '7px 10px',
+                borderRadius: 'var(--radius-sm)',
+                background: 'var(--accent-amber-soft)',
+                border: '1px solid var(--accent-amber-border)',
+                color: 'var(--accent-amber)',
+                fontSize: 11.5,
+              }}
+            >
+              <AlertTriangle size={13} style={{ flexShrink: 0 }} />
+              <span>{metrics.lastMutation.label}</span>
+            </div>
+          )}
         </div>
 
         <div className="wire-sheet-list">

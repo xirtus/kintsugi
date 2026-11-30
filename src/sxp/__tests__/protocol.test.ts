@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { blake3Hex, bytesToHex, hexToBytes } from '../blake3';
 import {
   CAP_TOKEN_LEN,
@@ -13,8 +13,14 @@ import {
   mintCapToken,
   parseSxpUri,
 } from '../cap';
+import {
+  MutationState,
+  SxpClient,
+  SxpTimeoutError,
+  UNCERTAIN_MUTATION_LABEL,
+} from '../client';
 import { NO_NODE, UI_MAGIC, UI_VERSION, UiBuilder, UiKind, UiStyle, getChildren, parseUiTree } from '../ui';
-import { WasmAppletExports, buildBuiltinShaderWasm } from '../wasmRuntime';
+import { WasmAppletExports, buildBuiltinShaderWasm, isWasmBytes } from '../wasmRuntime';
 import {
   ATTACH_TOKEN_LEN,
   COND_READ_LEN,
@@ -459,5 +465,153 @@ describe('sxp/wasmRuntime', () => {
 
     exports.trigger_ping(99);
     expect(emittedActions).toEqual([99]);
+  });
+
+  it('detects WebAssembly binary magic via isWasmBytes and rejects invalid buffers', () => {
+    expect(isWasmBytes(new Uint8Array([0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00]))).toBe(true);
+    expect(isWasmBytes(buildBuiltinShaderWasm())).toBe(true);
+    expect(isWasmBytes(new Uint8Array(0))).toBe(false);
+    expect(isWasmBytes(new Uint8Array([0x00, 0x61, 0x73]))).toBe(false);
+    expect(isWasmBytes(utf8Encode('not a wasm module'))).toBe(false);
+  });
+});
+
+describe('sxp/client', () => {
+  it('tracks MutationState Idle -> Pending -> Ready on writePath in loopback', async () => {
+    const client = new SxpClient();
+    client.useLoopback();
+
+    expect(client.getMetrics().lastMutation.state).toBe('Idle');
+
+    const observed: MutationState[] = [];
+    const unsub = client.subscribeState(() => {
+      observed.push(client.getMetrics().lastMutation.state);
+    });
+
+    const res = await client.writePath('/actions/ping', 'hello-kintsugi');
+    unsub();
+
+    expect(res.status).toBe(Status.Ok);
+    expect(res.written).toBeGreaterThan(0);
+    expect(observed).toContain('Pending');
+    expect(client.getMetrics().lastMutation.state).toBe('Ready');
+    client.simulator.stopStreaming();
+  });
+
+  it('transitions MutationState Pending -> Unavailable on explicit peer rejection', async () => {
+    const client = new SxpClient();
+    client.useLoopback();
+
+    const res = await client.writePath('/nonexistent/write/target', 'nope');
+    expect(res.status).toBe(Status.NotFound);
+    expect(client.getMetrics().lastMutation.state).toBe('Unavailable');
+    client.simulator.stopStreaming();
+  });
+
+  it('transitions MutationState Pending -> Uncertain on post-send gateway timeout', async () => {
+    const client = new SxpClient();
+    client.useLoopback();
+
+    const observed: MutationState[] = [];
+    const unsub = client.subscribeState(() => {
+      observed.push(client.getMetrics().lastMutation.state);
+    });
+
+    const sendSpy = vi
+      .spyOn(client as unknown as { sendFrame: (...args: unknown[]) => Promise<unknown> }, 'sendFrame')
+      .mockRejectedValueOnce(new SxpTimeoutError('SXP gateway timeout'));
+
+    await expect(client.writePath('/actions/ping', 'timeout-test')).rejects.toThrow(SxpTimeoutError);
+    unsub();
+    sendSpy.mockRestore();
+
+    expect(observed).toContain('Pending');
+    const last = client.getMetrics().lastMutation;
+    expect(last.state).toBe('Uncertain');
+    expect(last.label).toBe(UNCERTAIN_MUTATION_LABEL);
+    client.simulator.stopStreaming();
+  });
+
+  it('transitions attachCap to Uncertain on post-send timeout', async () => {
+    const client = new SxpClient();
+    client.useLoopback();
+
+    const sendSpy = vi
+      .spyOn(client as unknown as { sendFrame: (...args: unknown[]) => Promise<unknown> }, 'sendFrame')
+      .mockRejectedValueOnce(new SxpTimeoutError('SXP gateway timeout'));
+
+    await expect(client.attachCap(client.getActiveCap())).rejects.toThrow(SxpTimeoutError);
+    sendSpy.mockRestore();
+
+    expect(client.getMetrics().lastMutation.state).toBe('Uncertain');
+    expect(client.getMetrics().lastMutation.label).toBe(UNCERTAIN_MUTATION_LABEL);
+    client.simulator.stopStreaming();
+  });
+
+  it('increments cacheHits on repeated readPath via BLAKE3 ETag conditional read', async () => {
+    const client = new SxpClient();
+    client.useLoopback();
+
+    expect(client.getMetrics().cacheHits).toBe(0);
+
+    const first = await client.readPath('/ui/index');
+    expect(first.status).toBe(Status.Ok);
+    expect(first.data.byteLength).toBeGreaterThan(0);
+    expect(client.getMetrics().cacheHits).toBe(0);
+
+    const second = await client.readPath('/ui/index');
+    expect(second.status).toBe(Status.Ok);
+    expect(second.data).toEqual(first.data);
+    expect(client.getMetrics().cacheHits).toBe(1);
+    client.simulator.stopStreaming();
+  });
+
+  it('roundtrips Opcode.CapGrant and Opcode.Attach through SxpClient', async () => {
+    const client = new SxpClient();
+    client.useLoopback();
+
+    const subject = new Uint8Array(32).fill(0x3c);
+    const expiresAt = BigInt(Math.floor(Date.now() / 1000) + 3600);
+    const grantRes = await client.requestCapGrant(
+      subject,
+      Rights.READ | Rights.STREAM,
+      expiresAt,
+      '/telemetry',
+    );
+
+    expect(grantRes.status).toBe(Status.Ok);
+    expect(grantRes.token).toBeDefined();
+    expect(grantRes.token?.rights).toBe(Rights.READ | Rights.STREAM);
+    expect(grantRes.token?.pathPrefix).toBe('/telemetry');
+
+    const attachRes = await client.attachCap(grantRes.token!);
+    expect(attachRes.status).toBe(Status.Ok);
+    expect(attachRes.pkuDomain).toBe(grantRes.token!.pkuDomain);
+    expect(client.getMetrics().pkuDomain).toBe(grantRes.token!.pkuDomain);
+    expect(client.getMetrics().lastMutation.state).toBe('Ready');
+
+    const opsLogged = client.getWireLog().flatMap((e) => e.ops);
+    expect(opsLogged).toContain('CapGrant');
+    expect(opsLogged).toContain('Attach');
+    client.simulator.stopStreaming();
+  });
+
+  it('pins and verifies a custom WASM blob via pinSwarmBlob and fetchHashBlob', async () => {
+    const client = new SxpClient();
+    client.useLoopback();
+
+    const wasmBytes = buildBuiltinShaderWasm();
+    const meta = await client.pinSwarmBlob('custom-applet.wasm', wasmBytes, 'application/wasm');
+
+    expect(meta.mime).toBe('application/wasm');
+    expect(meta.size).toBe(wasmBytes.byteLength);
+    expect(client.getMetrics().lastMutation.state).toBe('Ready');
+
+    const fetched = await client.fetchHashBlob(meta.digestHex);
+    expect(fetched.status).toBe(Status.Ok);
+    expect(fetched.verified).toBe(true);
+    expect(isWasmBytes(fetched.data)).toBe(true);
+    expect(fetched.data).toEqual(wasmBytes);
+    client.simulator.stopStreaming();
   });
 });
