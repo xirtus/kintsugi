@@ -53,6 +53,21 @@ Open `http://localhost:5173`.
 - **With a live X9 node ([xirtus/x9](https://github.com/xirtus/x9)):** Kintsugi automatically connects to `ws://127.0.0.1:7979/sxp` using raw binary `SXP9` frames.
 - **Standalone / Offline:** If no local daemon is running, Kintsugi seamlessly falls back to its built-in binary Loopback SXP Simulator.
 
+### Native Desktop App (Tauri v2 & OS URL Schemes)
+
+Kintsugi ships with a lightweight native macOS / Desktop shell in `src-tauri/` with Post-Apple overlay chrome, automatic local `x9d` startup (non-fatal if absent—falls back to the loopback simulator), and OS-level URL scheme registration (`x9://`, `xp://`, `live://`, `hash://`, `cap://`) via `src-tauri/Info.plist`:
+
+```bash
+# Run with Tauri CLI (recommended during development)
+npx @tauri-apps/cli dev
+
+# Or run the Rust desktop shell directly (requires `npm run build` first)
+npm run build
+cd src-tauri && cargo run -- x9://local/apps/wasm
+```
+
+Clicking any `x9://…`, `xp://…`, `live://…`, `hash://…`, or `cap://…` deep link on macOS—or passing a URI on the command line or via `#uri=x9://…`—forwards it directly into Kintsugi's active navigation pipeline.
+
 ### Unit Tests & Production Build
 
 ```bash

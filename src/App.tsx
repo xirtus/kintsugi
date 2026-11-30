@@ -583,6 +583,106 @@ export const App: React.FC = () => {
     [applyUri],
   );
 
+  const navigateRef = useRef(handleNavigateUri);
+  navigateRef.current = handleNavigateUri;
+
+  // Browser-safe deep-link listener: supports `#uri=x9://...` hash links and Tauri v2 `kintsugi://open-uri` events
+  useEffect(() => {
+    const extractHashUri = (): string | null => {
+      const hash = window.location.hash;
+      if (!hash) return null;
+      const match = hash.match(/(?:^#|&)uri=([^&]+)/i);
+      if (!match?.[1]) return null;
+      try {
+        return decodeURIComponent(match[1]).trim() || null;
+      } catch {
+        return match[1].trim() || null;
+      }
+    };
+
+    const initialHashUri = extractHashUri();
+    if (initialHashUri) {
+      navigateRef.current(initialHashUri);
+    }
+
+    const onHashChange = () => {
+      const nextUri = extractHashUri();
+      if (nextUri) {
+        navigateRef.current(nextUri);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+
+    type TauriInternals = {
+      invoke?: <T = unknown>(cmd: string, args?: Record<string, unknown>) => Promise<T>;
+      transformCallback?: (cb: (event: { payload?: unknown }) => void, once?: boolean) => number;
+      unregisterCallback?: (id: number) => void;
+    };
+
+    const internals = (window as unknown as { __TAURI_INTERNALS__?: TauriInternals })
+      .__TAURI_INTERNALS__;
+
+    let disposed = false;
+    let listenerEventId: number | null = null;
+    let callbackId: number | null = null;
+
+    if (internals?.invoke) {
+      void internals
+        .invoke<string | null>('take_pending_uri')
+        .then((pendingUri) => {
+          if (!disposed && typeof pendingUri === 'string' && pendingUri.trim()) {
+            navigateRef.current(pendingUri.trim());
+          }
+        })
+        .catch(() => {
+          // ignore if command is unavailable
+        });
+
+      if (internals.transformCallback) {
+        callbackId = internals.transformCallback((event) => {
+          if (typeof event?.payload === 'string' && event.payload.trim()) {
+            navigateRef.current(event.payload.trim());
+          }
+        });
+        void internals
+          .invoke<number>('plugin:event|listen', {
+            event: 'kintsugi://open-uri',
+            target: { kind: 'Any' },
+            handler: callbackId,
+          })
+          .then((eventId) => {
+            if (disposed) {
+              void internals.invoke?.('plugin:event|unlisten', {
+                event: 'kintsugi://open-uri',
+                eventId,
+              });
+            } else {
+              listenerEventId = eventId;
+            }
+          })
+          .catch(() => {
+            // ignore if event plugin is unavailable
+          });
+      }
+    }
+
+    return () => {
+      disposed = true;
+      window.removeEventListener('hashchange', onHashChange);
+      if (internals?.invoke && listenerEventId !== null) {
+        void internals
+          .invoke('plugin:event|unlisten', {
+            event: 'kintsugi://open-uri',
+            eventId: listenerEventId,
+          })
+          .catch(() => {});
+      }
+      if (internals?.unregisterCallback && callbackId !== null) {
+        internals.unregisterCallback(callbackId);
+      }
+    };
+  }, []);
+
   const handleBack = useCallback(() => {
     if (activeTab.historyIndex <= 0) return;
     const targetIdx = activeTab.historyIndex - 1;
