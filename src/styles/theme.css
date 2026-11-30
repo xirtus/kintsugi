@@ -2464,3 +2464,269 @@ textarea {
   background: var(--glass-pill-hover);
   color: var(--text-primary);
 }
+
+.sidebar-bookmark-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.sidebar-bookmark-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition:
+    background-color 0.16s var(--spring),
+    color 0.16s var(--spring),
+    transform 0.14s var(--spring);
+}
+
+.sidebar-bookmark-action-btn:hover:not(:disabled) {
+  background: var(--glass-pill-hover);
+  color: var(--text-primary);
+}
+
+.sidebar-bookmark-action-btn:active:not(:disabled) {
+  transform: scale(0.92);
+}
+
+.sidebar-bookmark-action-btn:disabled {
+  opacity: 0.32;
+  cursor: not-allowed;
+}
+
+.sidebar-bookmark-empty {
+  padding: 4px 10px 2px;
+  font-size: 11.5px;
+  color: var(--text-tertiary);
+}
+
+/* ============================================================================
+   Gateway Quick-Switcher Popover (Post-Apple Liquid Glass)
+   ============================================================================ */
+
+.gateway-wrap {
+  position: relative;
+}
+
+.gateway-popover {
+  position: absolute;
+  top: calc(100% + 10px);
+  right: 0;
+  width: 316px;
+  padding: 10px;
+  border-radius: var(--radius-lg);
+  background: var(--glass-popover);
+  backdrop-filter: var(--blur-heavy);
+  -webkit-backdrop-filter: var(--blur-heavy);
+  border: 1px solid var(--border-glass-strong);
+  box-shadow: var(--shadow-lg), var(--specular-top);
+  z-index: 70;
+  animation: popoverIn 0.2s var(--spring);
+}
+
+.gateway-popover-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 6px 8px;
+}
+
+.gateway-popover-title {
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-tertiary);
+  text-transform: uppercase;
+}
+
+.gateway-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--glass-pill);
+  border: 1px solid var(--border-subtle);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.gateway-options {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.gateway-option {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+  transition:
+    background-color 0.16s var(--spring),
+    border-color 0.16s var(--spring),
+    transform 0.14s var(--spring);
+}
+
+.gateway-option:hover {
+  background: var(--glass-active-nav);
+}
+
+.gateway-option:active {
+  transform: scale(0.985);
+}
+
+.gateway-option.active {
+  background: var(--glass-active-nav);
+  border-color: var(--border-glass);
+  box-shadow: var(--specular-pill);
+}
+
+.gateway-option-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.gateway-option-icon.local {
+  background: var(--accent-green-soft);
+  color: var(--accent-green);
+}
+
+.gateway-option-icon.loopback {
+  background: var(--accent-amber-soft);
+  color: var(--accent-amber);
+}
+
+.gateway-option-copy {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.gateway-option-title {
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--text-primary);
+  line-height: 1.25;
+}
+
+.gateway-option-sub {
+  font-size: 11px;
+  color: var(--text-tertiary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.gateway-option-check {
+  color: var(--accent-gold);
+  flex-shrink: 0;
+}
+
+.gateway-divider {
+  height: 1px;
+  background: var(--border-subtle);
+  margin: 10px 4px;
+}
+
+.gateway-custom-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 2px 2px;
+}
+
+.gateway-custom-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  padding-left: 2px;
+}
+
+.gateway-input-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.gateway-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-glass);
+  background: var(--glass-well);
+  color: var(--text-primary);
+  font-size: 11.5px;
+  outline: none;
+  transition:
+    border-color 0.18s var(--spring),
+    box-shadow 0.18s var(--spring);
+}
+
+.gateway-input:focus {
+  border-color: var(--accent-blue-border);
+  box-shadow: 0 0 0 3px var(--accent-blue-soft);
+}
+
+.gateway-input::placeholder {
+  color: var(--text-tertiary);
+}
+
+.gateway-connect-btn {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 9px;
+  border: 1px solid var(--accent-blue-border);
+  background: var(--accent-blue-soft);
+  color: var(--accent-blue);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color 0.16s var(--spring),
+    transform 0.14s var(--spring);
+}
+
+.gateway-connect-btn:hover {
+  background: var(--accent-blue);
+  color: #ffffff;
+}
+
+.gateway-connect-btn:active {
+  transform: scale(0.96);
+}
+
+.gateway-error {
+  font-size: 11px;
+  color: var(--accent-rose);
+  padding-left: 2px;
+}

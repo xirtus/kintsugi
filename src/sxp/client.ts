@@ -72,6 +72,8 @@ export class SxpClient {
   private ws: WebSocket | null = null;
   private mode: TransportMode = 'connecting';
   private gatewayUrl = DEFAULT_GATEWAY_URL;
+  private connectAttemptId = 0;
+  private fallbackTimer: ReturnType<typeof setTimeout> | null = null;
   private seq = 0n;
   private nextFid = 10;
   private logCounter = 0;
@@ -140,32 +142,37 @@ export class SxpClient {
 
   /** Attempt connection to live `lugosid` WebSocket gateway; fall back cleanly to loopback simulator. */
   connect(url = this.gatewayUrl): void {
-    this.gatewayUrl = url;
-    this.metrics.gatewayUrl = url;
+    const targetUrl = url.trim() || this.gatewayUrl;
+    this.gatewayUrl = targetUrl;
+    this.metrics.gatewayUrl = targetUrl;
+
+    const attemptId = ++this.connectAttemptId;
+    this.clearFallbackTimer();
     this.disconnectWsOnly();
     this.mode = 'connecting';
     this.metrics.mode = 'connecting';
     this.emitState();
 
     let settled = false;
-    const fallbackTimer = setTimeout(() => {
-      if (!settled) {
+    this.fallbackTimer = setTimeout(() => {
+      if (!settled && attemptId === this.connectAttemptId) {
         settled = true;
+        this.fallbackTimer = null;
         this.activateLoopback();
       }
     }, 900);
 
     try {
-      const ws = new WebSocket(url);
+      const ws = new WebSocket(targetUrl);
       ws.binaryType = 'arraybuffer';
 
       ws.onopen = () => {
-        if (settled) {
+        if (settled || attemptId !== this.connectAttemptId) {
           ws.close();
           return;
         }
         settled = true;
-        clearTimeout(fallbackTimer);
+        this.clearFallbackTimer();
         this.simulator.stopStreaming();
         this.readCache.clear();
         this.ws = ws;
@@ -175,26 +182,43 @@ export class SxpClient {
       };
 
       ws.onmessage = (ev) => {
+        if (attemptId !== this.connectAttemptId) return;
         if (!(ev.data instanceof ArrayBuffer)) return;
         this.handleIncomingFrame(new Uint8Array(ev.data));
       };
 
       ws.onerror = () => {
-        if (!settled) {
+        if (!settled && attemptId === this.connectAttemptId) {
           settled = true;
-          clearTimeout(fallbackTimer);
+          this.clearFallbackTimer();
           this.activateLoopback();
         }
       };
 
       ws.onclose = () => {
-        if (this.mode === 'gateway') {
+        if (attemptId === this.connectAttemptId && this.mode === 'gateway') {
           this.activateLoopback();
         }
       };
     } catch {
-      clearTimeout(fallbackTimer);
-      this.activateLoopback();
+      this.clearFallbackTimer();
+      if (attemptId === this.connectAttemptId) {
+        this.activateLoopback();
+      }
+    }
+  }
+
+  /** Immediately disconnect from any WebSocket gateway and switch to the Offline Loopback Simulator. */
+  useLoopback(): void {
+    this.connectAttemptId++;
+    this.clearFallbackTimer();
+    this.activateLoopback();
+  }
+
+  private clearFallbackTimer(): void {
+    if (this.fallbackTimer !== null) {
+      clearTimeout(this.fallbackTimer);
+      this.fallbackTimer = null;
     }
   }
 

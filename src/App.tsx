@@ -3,6 +3,7 @@ import {
   Box,
   Compass,
   Database,
+  Download,
   FileCode2,
   FileText,
   FolderTree,
@@ -10,6 +11,7 @@ import {
   Shield,
   Sparkles,
   Table2,
+  Upload,
   X,
 } from 'lucide-react';
 import { CapabilityInspector } from './components/CapabilityInspector';
@@ -72,6 +74,58 @@ function loadBookmarks(): BookmarkEntry[] {
   } catch {
     return DEFAULT_BOOKMARKS;
   }
+}
+
+export function parseAndMergeBookmarks(
+  existing: BookmarkEntry[],
+  rawJson: string,
+): { merged: BookmarkEntry[]; added: number; duplicates: number; invalid: number } {
+  const parsed = JSON.parse(rawJson);
+  const items = Array.isArray(parsed)
+    ? parsed
+    : parsed && typeof parsed === 'object' && Array.isArray((parsed as { bookmarks?: unknown }).bookmarks)
+      ? (parsed as { bookmarks: unknown[] }).bookmarks
+      : null;
+
+  if (!items) {
+    throw new Error('JSON must be an array of { uri, title } bookmarks');
+  }
+
+  const seen = new Set(existing.map((b) => b.uri));
+  const addedEntries: BookmarkEntry[] = [];
+  let duplicates = 0;
+  let invalid = 0;
+
+  for (const raw of items) {
+    if (!raw || typeof raw !== 'object') {
+      invalid++;
+      continue;
+    }
+    const rec = raw as Record<string, unknown>;
+    if (typeof rec.uri !== 'string') {
+      invalid++;
+      continue;
+    }
+    const uri = rec.uri.trim();
+    if (!uri || 'error' in parseSxpUri(uri)) {
+      invalid++;
+      continue;
+    }
+    if (seen.has(uri)) {
+      duplicates++;
+      continue;
+    }
+    const rawTitle = typeof rec.title === 'string' ? rec.title.trim() : '';
+    seen.add(uri);
+    addedEntries.push({ uri, title: rawTitle || uri });
+  }
+
+  return {
+    merged: [...existing, ...addedEntries],
+    added: addedEntries.length,
+    duplicates,
+    invalid,
+  };
 }
 
 interface TabState {
@@ -289,6 +343,7 @@ export const App: React.FC = () => {
 
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [bookmarks, setBookmarks] = useState<BookmarkEntry[]>(() => loadBookmarks());
+  const bookmarkImportRef = useRef<HTMLInputElement | null>(null);
   const [discoveredPeers, setDiscoveredPeers] = useState<string[]>([]);
   const [wireOpen, setWireOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -610,6 +665,52 @@ export const App: React.FC = () => {
     [notify],
   );
 
+  const handleExportBookmarks = useCallback(() => {
+    const json = JSON.stringify(bookmarks, null, 2);
+    const blob = new Blob([json], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = 'kintsugi-bookmarks.json';
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    URL.revokeObjectURL(url);
+    notify(
+      `Exported ${bookmarks.length} bookmark${bookmarks.length === 1 ? '' : 's'} to kintsugi-bookmarks.json`,
+    );
+  }, [bookmarks, notify]);
+
+  const handleImportBookmarksFile = useCallback(
+    async (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (!file) return;
+
+      try {
+        const text = await file.text();
+        const result = parseAndMergeBookmarks(bookmarks, text);
+        if (result.added > 0) {
+          setBookmarks(result.merged);
+          const extra =
+            result.duplicates > 0
+              ? ` (${result.duplicates} duplicate${result.duplicates === 1 ? '' : 's'} skipped)`
+              : '';
+          notify(
+            `Imported ${result.added} bookmark${result.added === 1 ? '' : 's'}${extra}`,
+          );
+        } else if (result.duplicates > 0) {
+          notify('All bookmarks in file already exist');
+        } else {
+          notify('No valid SXP bookmarks found in JSON');
+        }
+      } catch {
+        notify('Invalid bookmarks JSON file');
+      }
+    },
+    [bookmarks, notify],
+  );
+
   return (
     <>
       {/* Subtle slow-breathing spatial aura behind frosted glass */}
@@ -647,9 +748,13 @@ export const App: React.FC = () => {
           onForward={handleForward}
           onReload={() => setReloadKey((k) => k + 1)}
           onNavigate={handleNavigateUri}
-          onReconnect={() => {
-            notify(`Probing SXP9 gateway ${metrics.gatewayUrl}…`);
-            client.connect();
+          onConnectGateway={(url) => {
+            notify(`Connecting to SXP9 gateway ${url}…`);
+            client.connect(url);
+          }}
+          onUseLoopback={() => {
+            client.useLoopback();
+            notify('Switched to Offline Loopback Simulator');
           }}
         />
 
@@ -712,12 +817,42 @@ export const App: React.FC = () => {
               </div>
 
               {/* Persistent Bookmarks */}
-              {bookmarks.length > 0 && (
-                <div>
-                  <div className="sidebar-group-label sidebar-group-label-row">
-                    <span>Bookmarks</span>
-                    <span className="sidebar-bookmark-count">{bookmarks.length}</span>
+              <div>
+                <div className="sidebar-group-label sidebar-group-label-row">
+                  <span>Bookmarks</span>
+                  <div className="sidebar-bookmark-actions">
+                    <button
+                      type="button"
+                      className="sidebar-bookmark-action-btn"
+                      onClick={handleExportBookmarks}
+                      disabled={bookmarks.length === 0}
+                      title="Export bookmarks (kintsugi-bookmarks.json)"
+                      aria-label="Export bookmarks as JSON"
+                    >
+                      <Download size={12} />
+                    </button>
+                    <button
+                      type="button"
+                      className="sidebar-bookmark-action-btn"
+                      onClick={() => bookmarkImportRef.current?.click()}
+                      title="Import bookmarks JSON"
+                      aria-label="Import bookmarks from JSON"
+                    >
+                      <Upload size={12} />
+                    </button>
+                    <input
+                      ref={bookmarkImportRef}
+                      type="file"
+                      accept="application/json,.json"
+                      style={{ display: 'none' }}
+                      onChange={handleImportBookmarksFile}
+                    />
+                    {bookmarks.length > 0 && (
+                      <span className="sidebar-bookmark-count">{bookmarks.length}</span>
+                    )}
                   </div>
+                </div>
+                {bookmarks.length > 0 ? (
                   <div className="sidebar-list">
                     {bookmarks.map((bm) => {
                       const isSelected = currentUri === bm.uri;
@@ -753,8 +888,10 @@ export const App: React.FC = () => {
                       );
                     })}
                   </div>
-                </div>
-              )}
+                ) : (
+                  <div className="sidebar-bookmark-empty">No bookmarks yet</div>
+                )}
+              </div>
 
               {/* Pinned Mesh Nodes */}
               <div>

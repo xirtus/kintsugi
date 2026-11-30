@@ -1,16 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Cpu,
+  Globe,
   Moon,
   PanelLeft,
   Plus,
   Radio,
   RotateCw,
+  Server,
   Sun,
   X,
 } from 'lucide-react';
-import { ClientMetrics } from '../sxp/client';
+import { ClientMetrics, DEFAULT_GATEWAY_URL } from '../sxp/client';
 
 export interface BrowserTabSummary {
   id: string;
@@ -52,7 +57,8 @@ interface Props {
   onForward: () => void;
   onReload: () => void;
   onNavigate: (uri: string) => void;
-  onReconnect: () => void;
+  onConnectGateway: (url: string) => void;
+  onUseLoopback: () => void;
 }
 
 function detectScheme(uri: string): 'xp' | 'live' | 'hash' | 'cap' {
@@ -102,16 +108,28 @@ export const TopNavBar: React.FC<Props> = ({
   onForward,
   onReload,
   onNavigate,
-  onReconnect,
+  onConnectGateway,
+  onUseLoopback,
 }) => {
   const [inputValue, setInputValue] = useState(currentUri);
   const [focused, setFocused] = useState(false);
+  const [gatewayOpen, setGatewayOpen] = useState(false);
+  const [customGatewayUrl, setCustomGatewayUrl] = useState(metrics.gatewayUrl);
+  const [gatewayError, setGatewayError] = useState<string | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const wrapRef = useRef<HTMLDivElement | null>(null);
+  const gatewayWrapRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     setInputValue(currentUri);
   }, [currentUri]);
+
+  useEffect(() => {
+    if (gatewayOpen) {
+      setCustomGatewayUrl(metrics.gatewayUrl);
+      setGatewayError(null);
+    }
+  }, [gatewayOpen, metrics.gatewayUrl]);
 
   // Global ⌘L / Ctrl+L shortcut to focus Omni-Address Pill (⌘K opens Spotlight Palette)
   useEffect(() => {
@@ -137,6 +155,27 @@ export const TopNavBar: React.FC<Props> = ({
     window.addEventListener('mousedown', onClickOutside);
     return () => window.removeEventListener('mousedown', onClickOutside);
   }, [focused]);
+
+  // Close Gateway Quick-Switcher popover on outside click or Escape
+  useEffect(() => {
+    if (!gatewayOpen) return;
+    const onClickOutside = (e: MouseEvent) => {
+      if (gatewayWrapRef.current && !gatewayWrapRef.current.contains(e.target as Node)) {
+        setGatewayOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setGatewayOpen(false);
+      }
+    };
+    window.addEventListener('mousedown', onClickOutside);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('mousedown', onClickOutside);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [gatewayOpen]);
 
   const scheme = detectScheme(inputValue);
 
@@ -173,12 +212,28 @@ export const TopNavBar: React.FC<Props> = ({
     }
   };
 
+  const handleCustomGatewaySubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = customGatewayUrl.trim();
+    if (!/^wss?:\/\/\S+$/i.test(trimmed)) {
+      setGatewayError('Enter a valid ws:// or wss:// SXP9 gateway URL');
+      return;
+    }
+    setGatewayError(null);
+    onConnectGateway(trimmed);
+    setGatewayOpen(false);
+  };
+
   const modeLabel =
     metrics.mode === 'gateway'
       ? 'Live'
       : metrics.mode === 'connecting'
         ? 'Connecting'
         : 'Loopback';
+
+  const isLocalGatewayActive =
+    metrics.mode === 'gateway' && metrics.gatewayUrl === DEFAULT_GATEWAY_URL;
+  const isLoopbackActive = metrics.mode === 'loopback';
 
   const canCloseTabs = tabs.length > 1;
 
@@ -317,15 +372,113 @@ export const TopNavBar: React.FC<Props> = ({
 
         {/* Right: Connection Status, Theme Toggle, Wire Inspector Sheet */}
         <div className="chrome-right">
-          <button
-            type="button"
-            className="status-pill"
-            onClick={onReconnect}
-            title={`Gateway: ${metrics.gatewayUrl} · Click to probe live lugosid`}
-          >
-            <span className={`live-dot ${metrics.mode}`} />
-            <span>{modeLabel}</span>
-          </button>
+          <div className="gateway-wrap" ref={gatewayWrapRef}>
+            <button
+              type="button"
+              className={`status-pill ${gatewayOpen ? 'active' : ''}`}
+              onClick={() => setGatewayOpen((open) => !open)}
+              aria-haspopup="dialog"
+              aria-expanded={gatewayOpen}
+              title={`Gateway: ${metrics.gatewayUrl} · Switch SXP9 transport`}
+            >
+              <span className={`live-dot ${metrics.mode}`} />
+              <span>{modeLabel}</span>
+              <ChevronDown
+                size={12}
+                style={{
+                  opacity: 0.65,
+                  transform: gatewayOpen ? 'rotate(180deg)' : 'rotate(0deg)',
+                  transition: 'transform 0.18s var(--spring)',
+                }}
+              />
+            </button>
+
+            {gatewayOpen && (
+              <div
+                className="gateway-popover"
+                role="dialog"
+                aria-label="SXP9 Gateway Quick-Switcher"
+              >
+                <div className="gateway-popover-header">
+                  <span className="gateway-popover-title">SXP9 Gateway</span>
+                  <span className="gateway-status-badge">
+                    <span className={`live-dot ${metrics.mode}`} />
+                    <span>{modeLabel}</span>
+                  </span>
+                </div>
+
+                <div className="gateway-options">
+                  <button
+                    type="button"
+                    className={`gateway-option ${isLocalGatewayActive ? 'active' : ''}`}
+                    onClick={() => {
+                      onConnectGateway(DEFAULT_GATEWAY_URL);
+                      setGatewayOpen(false);
+                    }}
+                  >
+                    <span className="gateway-option-icon local">
+                      <Server size={14} />
+                    </span>
+                    <span className="gateway-option-copy">
+                      <span className="gateway-option-title">Local X9 Daemon</span>
+                      <span className="gateway-option-sub mono">{DEFAULT_GATEWAY_URL}</span>
+                    </span>
+                    {isLocalGatewayActive && (
+                      <Check size={14} className="gateway-option-check" />
+                    )}
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`gateway-option ${isLoopbackActive ? 'active' : ''}`}
+                    onClick={() => {
+                      onUseLoopback();
+                      setGatewayOpen(false);
+                    }}
+                  >
+                    <span className="gateway-option-icon loopback">
+                      <Cpu size={14} />
+                    </span>
+                    <span className="gateway-option-copy">
+                      <span className="gateway-option-title">Offline Loopback Simulator</span>
+                      <span className="gateway-option-sub">Built-in binary SXP9 engine</span>
+                    </span>
+                    {isLoopbackActive && (
+                      <Check size={14} className="gateway-option-check" />
+                    )}
+                  </button>
+                </div>
+
+                <div className="gateway-divider" />
+
+                <form className="gateway-custom-form" onSubmit={handleCustomGatewaySubmit}>
+                  <label className="gateway-custom-label" htmlFor="kintsugi-gateway-url">
+                    <Globe size={11} />
+                    <span>Custom Remote Gateway</span>
+                  </label>
+                  <div className="gateway-input-row">
+                    <input
+                      id="kintsugi-gateway-url"
+                      type="text"
+                      className="gateway-input mono"
+                      value={customGatewayUrl}
+                      onChange={(e) => {
+                        setCustomGatewayUrl(e.target.value);
+                        if (gatewayError) setGatewayError(null);
+                      }}
+                      placeholder="ws://<host>:7979/sxp or wss://..."
+                      spellCheck={false}
+                      autoComplete="off"
+                    />
+                    <button type="submit" className="gateway-connect-btn">
+                      Connect
+                    </button>
+                  </div>
+                  {gatewayError && <div className="gateway-error">{gatewayError}</div>}
+                </form>
+              </div>
+            )}
+          </div>
 
           <button
             type="button"
