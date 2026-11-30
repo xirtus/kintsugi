@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Kintsugi Browser Logo — Daylight Alabaster">
+  <defs>
+    <linearGradient id="obsidian" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#191b22" />
+      <stop offset="100%" stop-color="#0d0e12" />
+    </linearGradient>
+    <linearGradient id="kintsugi" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f2cf84" />
+      <stop offset="100%" stop-color="#c9933b" />
+    </linearGradient>
+  </defs>
+
+  <!-- Pure-White Daylight Squircle -->
+  <rect x="24" y="24" width="464" height="464" rx="112" fill="#ffffff" stroke="#474d59" stroke-width="5" />
+
+  <!-- Obsidian Japanese Porcelain Vessel Forming Left Stem of "K" -->
+  <path
+    d="M 150 112 L 260 112 L 240 148 L 266 186 L 246 396 L 166 396 L 122 252 L 168 156 Z"
+    fill="url(#obsidian)"
+  />
+
+  <!-- Upper Sweeping Wing of "K" -->
+  <path
+    d="M 314 112 L 398 112 C 384 186 346 234 282 260 L 258 214 Z"
+    fill="url(#obsidian)"
+  />
+
+  <!-- Lower Sweeping Wing of "K" -->
+  <path
+    d="M 282 260 C 344 282 378 332 398 396 L 314 396 L 264 316 Z"
+    fill="url(#obsidian)"
+  />
+
+  <!-- Luminous Warm Kintsugi Gold Lacquer Seams -->
+  <path
+    d="M 150 344 L 214 284 L 264 196 L 288 232 C 292 238 292 246 289 253 L 266 322"
+    fill="none"
+    stroke="url(#kintsugi)"
+    stroke-width="6.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M 226 254 L 266 322"
+    fill="none"
+    stroke="url(#kintsugi)"
+    stroke-width="6"
+    stroke-linecap="round"
+  />
+</svg>
