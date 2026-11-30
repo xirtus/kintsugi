@@ -15,11 +15,17 @@ import {
   Server,
   Shield,
   Sparkles,
+  Star,
   Sun,
   Table2,
   Wifi,
 } from 'lucide-react';
 import { SwarmBlobMeta } from '../sxp/simulator';
+
+export interface PaletteBookmark {
+  uri: string;
+  title: string;
+}
 
 export interface PaletteNode {
   id: string;
@@ -34,6 +40,7 @@ export interface CommandPaletteProps {
   open: boolean;
   theme: 'dark' | 'light';
   wireOpen: boolean;
+  bookmarks: PaletteBookmark[];
   pinnedNodes: PaletteNode[];
   discoveredPeers: string[];
   blobs: SwarmBlobMeta[];
@@ -45,7 +52,13 @@ export interface CommandPaletteProps {
   onNewTab: () => void;
 }
 
-type ItemCategory = 'Direct URI' | 'Mesh Nodes' | 'Native XP Apps' | 'Quick Spaces & Actions' | 'Swarm Blobs';
+type ItemCategory =
+  | 'Direct URI'
+  | 'Bookmarks'
+  | 'Mesh Nodes'
+  | 'Native XP Apps'
+  | 'Quick Spaces & Actions'
+  | 'Swarm Blobs';
 
 interface PaletteItem {
   id: string;
@@ -107,6 +120,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   open,
   theme,
   wireOpen,
+  bookmarks,
   pinnedNodes,
   discoveredPeers,
   blobs,
@@ -134,6 +148,21 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
   const allItems = useMemo<PaletteItem[]>(() => {
     const items: PaletteItem[] = [];
+
+    // 0. Saved Bookmarks
+    for (const bm of bookmarks) {
+      items.push({
+        id: `bookmark-${bm.uri}`,
+        title: bm.title,
+        subtitle: bm.uri,
+        category: 'Bookmarks',
+        keywords: `${bm.title} ${bm.uri} bookmark star saved favorite`,
+        badge: '★',
+        badgeVariant: 'gold',
+        icon: <Star size={14} fill="currentColor" style={{ color: '#e5b869' }} />,
+        run: () => onNavigate(bm.uri),
+      });
+    }
 
     // 1. Pinned & live auto-discovered Mesh Nodes
     const pinnedIds = new Set(pinnedNodes.map((n) => n.id.toLowerCase()));
@@ -331,6 +360,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
 
     return items;
   }, [
+    bookmarks,
     pinnedNodes,
     discoveredPeers,
     blobs,
@@ -476,7 +506,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
             className="spotlight-input"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search mesh nodes, XP apps, spaces, or hash://blake3 blobs…"
+            placeholder="Search bookmarks, mesh nodes, XP apps, spaces, or hash://blake3 blobs…"
             spellCheck={false}
             autoComplete="off"
           />

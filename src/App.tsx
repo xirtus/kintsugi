@@ -10,6 +10,7 @@ import {
   Shield,
   Sparkles,
   Table2,
+  X,
 } from 'lucide-react';
 import { CapabilityInspector } from './components/CapabilityInspector';
 import { CommandPalette } from './components/CommandPalette';
@@ -36,6 +37,41 @@ interface PinnedNode {
   role: string;
   uri: string;
   dotColor: string;
+}
+
+interface BookmarkEntry {
+  uri: string;
+  title: string;
+}
+
+const BOOKMARKS_STORAGE_KEY = 'kintsugi.bookmarks.v1';
+
+const DEFAULT_BOOKMARKS: BookmarkEntry[] = [
+  { uri: 'xp://local', title: 'Local Control Plane' },
+  { uri: 'xp://local/apps/wasm', title: 'WASM Shader' },
+  { uri: 'xp://local/metaspace/xirtus', title: 'Xirtus Metaspace' },
+];
+
+function loadBookmarks(): BookmarkEntry[] {
+  if (typeof window === 'undefined') return DEFAULT_BOOKMARKS;
+  try {
+    const raw = window.localStorage.getItem(BOOKMARKS_STORAGE_KEY);
+    if (raw === null) return DEFAULT_BOOKMARKS;
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return DEFAULT_BOOKMARKS;
+    return parsed
+      .filter(
+        (item): item is BookmarkEntry =>
+          typeof item === 'object' &&
+          item !== null &&
+          typeof item.uri === 'string' &&
+          item.uri.trim().length > 0 &&
+          typeof item.title === 'string',
+      )
+      .map((item) => ({ uri: item.uri.trim(), title: item.title.trim() || item.uri.trim() }));
+  } catch {
+    return DEFAULT_BOOKMARKS;
+  }
 }
 
 interface TabState {
@@ -252,6 +288,7 @@ export const App: React.FC = () => {
   const [activeTabId, setActiveTabId] = useState<string>(() => tabs[0].id);
 
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [bookmarks, setBookmarks] = useState<BookmarkEntry[]>(() => loadBookmarks());
   const [discoveredPeers, setDiscoveredPeers] = useState<string[]>([]);
   const [wireOpen, setWireOpen] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
@@ -262,6 +299,15 @@ export const App: React.FC = () => {
     () => tabs.find((t) => t.id === activeTabId) ?? tabs[0],
     [tabs, activeTabId],
   );
+
+  // Persist bookmarks to localStorage
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(BOOKMARKS_STORAGE_KEY, JSON.stringify(bookmarks));
+    } catch {
+      // ignore storage errors
+    }
+  }, [bookmarks]);
 
   // Sync theme to <html data-theme="...">
   useEffect(() => {
@@ -538,6 +584,32 @@ export const App: React.FC = () => {
     historyIndex,
   } = activeTab;
 
+  const isCurrentBookmarked = useMemo(
+    () => bookmarks.some((b) => b.uri === currentUri),
+    [bookmarks, currentUri],
+  );
+
+  const handleToggleBookmark = useCallback(() => {
+    setBookmarks((prev) => {
+      const exists = prev.some((b) => b.uri === currentUri);
+      if (exists) {
+        notify('Removed bookmark');
+        return prev.filter((b) => b.uri !== currentUri);
+      }
+      const title = activeTab.title || currentUri;
+      notify(`Bookmarked ${title}`);
+      return [...prev, { uri: currentUri, title }];
+    });
+  }, [currentUri, activeTab.title, notify]);
+
+  const handleRemoveBookmark = useCallback(
+    (uri: string) => {
+      setBookmarks((prev) => prev.filter((b) => b.uri !== uri));
+      notify('Removed bookmark');
+    },
+    [notify],
+  );
+
   return (
     <>
       {/* Subtle slow-breathing spatial aura behind frosted glass */}
@@ -559,6 +631,7 @@ export const App: React.FC = () => {
           wireCount={wireLog.length}
           canGoBack={historyIndex > 0}
           canGoForward={historyIndex < history.length - 1}
+          isBookmarked={isCurrentBookmarked}
           tabs={tabs}
           activeTabId={activeTab.id}
           discoveredPeers={discoveredPeers}
@@ -566,6 +639,7 @@ export const App: React.FC = () => {
           onNewTab={() => handleNewTab()}
           onCloseTab={handleCloseTab}
           onOpenCommandPalette={() => setPaletteOpen(true)}
+          onToggleBookmark={handleToggleBookmark}
           onToggleSidebar={() => setSidebarOpen((o) => !o)}
           onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
           onToggleWire={() => setWireOpen((o) => !o)}
@@ -636,6 +710,51 @@ export const App: React.FC = () => {
                   </button>
                 </nav>
               </div>
+
+              {/* Persistent Bookmarks */}
+              {bookmarks.length > 0 && (
+                <div>
+                  <div className="sidebar-group-label sidebar-group-label-row">
+                    <span>Bookmarks</span>
+                    <span className="sidebar-bookmark-count">{bookmarks.length}</span>
+                  </div>
+                  <div className="sidebar-list">
+                    {bookmarks.map((bm) => {
+                      const isSelected = currentUri === bm.uri;
+                      return (
+                        <div
+                          key={bm.uri}
+                          className={`sidebar-bookmark-row ${isSelected ? 'active' : ''}`}
+                        >
+                          <button
+                            type="button"
+                            className={`sidebar-item sidebar-bookmark-btn ${isSelected ? 'active' : ''}`}
+                            onClick={() => handleNavigateUri(bm.uri)}
+                            title={bm.uri}
+                          >
+                            <span className="sidebar-bookmark-star" aria-hidden="true">
+                              ★
+                            </span>
+                            <span className="sidebar-bookmark-title">{bm.title}</span>
+                          </button>
+                          <button
+                            type="button"
+                            className="sidebar-bookmark-remove"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              handleRemoveBookmark(bm.uri);
+                            }}
+                            title={`Remove ${bm.title}`}
+                            aria-label={`Remove bookmark ${bm.title}`}
+                          >
+                            <X size={11} />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               {/* Pinned Mesh Nodes */}
               <div>
@@ -848,6 +967,7 @@ export const App: React.FC = () => {
           open={paletteOpen}
           theme={theme}
           wireOpen={wireOpen}
+          bookmarks={bookmarks}
           pinnedNodes={PINNED_NODES}
           discoveredPeers={discoveredPeers}
           blobs={blobs}

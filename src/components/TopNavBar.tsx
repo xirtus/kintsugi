@@ -36,6 +36,7 @@ interface Props {
   wireCount: number;
   canGoBack: boolean;
   canGoForward: boolean;
+  isBookmarked: boolean;
   tabs: BrowserTabSummary[];
   activeTabId: string;
   discoveredPeers?: string[];
@@ -43,6 +44,7 @@ interface Props {
   onNewTab: () => void;
   onCloseTab: (tabId: string) => void;
   onOpenCommandPalette: () => void;
+  onToggleBookmark: () => void;
   onToggleSidebar: () => void;
   onToggleTheme: () => void;
   onToggleWire: () => void;
@@ -84,6 +86,7 @@ export const TopNavBar: React.FC<Props> = ({
   wireCount,
   canGoBack,
   canGoForward,
+  isBookmarked,
   tabs,
   activeTabId,
   discoveredPeers = [],
@@ -91,6 +94,7 @@ export const TopNavBar: React.FC<Props> = ({
   onNewTab,
   onCloseTab,
   onOpenCommandPalette,
+  onToggleBookmark,
   onToggleSidebar,
   onToggleTheme,
   onToggleWire,
@@ -259,6 +263,16 @@ export const TopNavBar: React.FC<Props> = ({
               spellCheck={false}
               aria-label="Kintsugi Address Bar"
             />
+            <button
+              type="button"
+              className={`omni-bookmark-btn ${isBookmarked ? 'bookmarked' : ''}`}
+              onClick={onToggleBookmark}
+              title={isBookmarked ? 'Remove Bookmark' : 'Bookmark Current URI'}
+              aria-label={isBookmarked ? 'Remove Bookmark' : 'Bookmark Current URI'}
+              aria-pressed={isBookmarked}
+            >
+              {isBookmarked ? '★' : '☆'}
+            </button>
             {!focused && (
               <button
                 type="button"
